@@ -1,0 +1,4 @@
+*.mpx binary
+*.MAC text eol=crlf
+*.mtb text eol=crlf
+*.md text eol=lf

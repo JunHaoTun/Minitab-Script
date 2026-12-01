@@ -1,0 +1,815 @@
+GMACRO
+XCAP
+
+# XCAP - batch Normal Capability Report with non-destructive optional cleaning.
+# C1: graph/report titles (text)
+# C2: targets; C3: LSL; C4: USL (numeric)
+# C5: original/before-cleaning subgroup sizes (numeric)
+# C6: after-cleaning subgroup sizes (numeric)
+# C7: minimum overall capability (Ppk, numeric); blank means no cleaning
+# C8 and later: numeric data columns; empty columns are skipped
+# Row n in C1-C7 describes C(7+n). Source column names are never changed.
+#
+# Cleaning rule: if original Ppk is below C7, find the smallest total number
+# of observations that must be removed from the two sorted tails. For that
+# minimum count, test every low/high split and choose the Ppk closest above C7.
+# Original source data are never edited. Cleaned copies are written to the
+# worksheet "清洗后的数据"; removed positions remain numeric missing values.
+# Temporary columns: C3988-C4000. Temporary constants: K898-K1000.
+# Up to 1996 source data columns (C8-C2003) are supported. Each cleaned source
+# column uses two permanent columns in the output worksheet.
+# K970 stores the source worksheet name. The fixed output worksheet must already
+# exist; this final direct-Minitab version never creates or renames worksheets.
+
+# Pure Session/MAC commands cannot read the active worksheet tab name. Use K970
+# when the source sheet has been renamed; otherwise use the normal default name.
+DTYPE K970 K951
+LET K952 = 0
+IF K951 = 0
+  LET K952 = LEN(K970)
+ENDIF
+IF K952 = 0
+  KKSET K970 "工作表 1"
+ENDIF
+
+# Infer the physical C8+ slot count from the largest parameter-column length.
+# COUNT includes true missing cells, so rows that display * still preserve the
+# slot position. With a completely blank parameter block, retain the required
+# one-column fallback at C8. This avoids probing nonexistent columns and also
+# avoids DTYPE on an existing all-missing data column.
+LET K901 = 0
+DO K899 = 1:7
+  LET K900 = COUNT(CK899)
+  IF K900 > K901
+    LET K901 = K900
+  ENDIF
+ENDDO
+IF K901 < 1
+  LET K901 = 1
+ENDIF
+IF K901 > 1996
+  LET K901 = 1996
+ENDIF
+LET K898 = K901 + 7
+
+# Count usable numeric data columns. Empty data columns stay in the physical
+# layout (and keep their matching parameter row) but are silently skipped.
+LET K986 = 0
+DO K899 = 8:K898
+  LET K905 = N(CK899)
+  IF K905 >= 2
+    DTYPE CK899 K900
+    IF K900 = 1
+      LET K986 = K986+1
+    ELSEIF K900 = 2
+      LET K986 = K986+1
+    ENDIF
+  ENDIF
+ENDDO
+
+IF K901 >= 1
+  # Make type-safe parameter snapshots. C3988 is a known nonmissing dummy,
+  # which prevents an all-empty C1-C7 copy from creating a "Copy" warning.
+  # The snapshots preserve text/numeric types and leave the source unchanged.
+  # A sentinel one row after the last parameter row makes DTYPE safe even when
+  # the original parameter column contains only true numeric missing values.
+  BRIEF 0
+  ERASE C3988-C3996
+  SET C3988
+  0
+  END
+  COPY C1-C7 C3988 C3989-C3996
+  ERASE C3988 C3996
+  LET K965 = K901 + 1
+  # C3989 is the text snapshot of C1. Its sentinel must also be text; writing
+  # numeric 0 here creates a visible Calculator data-type error in Navigator.
+  LET C3989(K965) = "XCAP_SENTINEL"
+  # C2-C7 are numeric by contract. Do not probe them with DTYPE: Minitab
+  # reports an error when DTYPE is applied to an all-missing numeric column.
+  # Numeric sentinels preserve the numeric snapshot type without touching the
+  # source worksheet, and the sentinel row is never read as a parameter row.
+  LET C3990(K965) = 0
+  LET C3991(K965) = 0
+  LET C3992(K965) = 0
+  LET C3993(K965) = 0
+  LET C3994(K965) = 0
+  LET C3995(K965) = 0
+  BRIEF 2
+
+  DO K902 = 8:K898
+    # Check the effective sample size first. This makes an entirely empty data
+    # column a silent skip and avoids DTYPE's all-missing-column error.
+    LET K905 = N(CK902)
+    IF K905 >= 2
+      DTYPE CK902 K903
+
+      # Accept real-number and integer data columns.
+      LET K904 = 0
+      IF K903 = 1
+        LET K904 = 1
+      ENDIF
+      IF K903 = 2
+        LET K904 = 1
+      ENDIF
+
+      IF K904 = 1
+        LET K906 = COUNT(CK902)
+        # Work only on a temporary copy; CK902 is never modified. The original
+        # report copy is made only after the cleaning calculation has finished.
+        ERASE C3988 C3996 C3997 C3998 C3999 C4000
+        LET C3988 = CK902
+        LET K983 = 0
+        LET K984 = K905
+
+        LET K907 = K902 - 7
+
+        # Read the current row from the type-safe parameter snapshots. The
+        # sentinel is outside the real parameter rows and is never read.
+        KKSET K908 ""
+        LET K909 = 0
+        DTYPE C3989 K953
+        IF K953 = 0
+          LET K908 = C3989(K907)
+          LET K909 = LEN(K908)
+          IF K908 = "缺失"
+            KKSET K908 ""
+            LET K909 = 0
+          ENDIF
+        ENDIF
+
+        # C2-C7 are numeric columns. A true numeric missing value is copied
+        # directly into the corresponding constant and handled by the flags
+        # below; no type conversion or source-column mutation is performed.
+        LET K910 = C3990(K907)
+        LET K911 = C3991(K907)
+        LET K912 = C3992(K907)
+        LET K913 = C3993(K907)
+        LET K997 = C3994(K907)
+        LET K914 = C3995(K907)
+
+        # Presence flags: target, LSL, USL, cleaning threshold.
+        LET K915 = 1
+        LET K916 = 1
+        LET K917 = 1
+        LET K918 = 1
+        IF K910 = '*'
+          LET K915 = 0
+        ENDIF
+        IF K911 = '*'
+          LET K916 = 0
+        ENDIF
+        IF K912 = '*'
+          LET K917 = 0
+        ENDIF
+        IF K914 = '*'
+          LET K918 = 0
+        ENDIF
+
+        # Invalid two-sided limits are disabled so CAPA cannot stop the batch.
+        IF K916 = 1
+          IF K917 = 1
+            IF K911 >= K912
+              LET K916 = 0
+              LET K917 = 0
+            ENDIF
+          ENDIF
+        ENDIF
+
+        # C7 is meaningful only when at least one valid limit exists.
+        IF K916 + K917 = 0
+          LET K918 = 0
+        ENDIF
+
+        # Optional cleaning. Overall capability is Minitab's Ppk, calculated
+        # with the ordinary overall sample standard deviation.
+        IF K918 = 1
+          ERASE C3998 C3999 C4000
+          LET C3998 = SORT(C3988)
+
+          LET K919 = MEAN(C3988)
+          LET K920 = STDEV(C3988)
+          LET K921 = -1000000
+
+          IF K920 > 0
+            IF K916 = 1
+              LET K921 = (K919-K911)/(3*K920)
+            ENDIF
+            IF K917 = 1
+              LET K922 = (K912-K919)/(3*K920)
+              IF K916 = 0
+                LET K921 = K922
+              ELSEIF K922 < K921
+                LET K921 = K922
+              ENDIF
+            ENDIF
+          ELSE
+            # A constant retained sample has effectively unlimited Ppk only
+            # when its mean is strictly inside every supplied limit.
+            LET K923 = 1
+            IF K916 = 1
+              IF K919 <= K911
+                LET K923 = 0
+              ENDIF
+            ENDIF
+            IF K917 = 1
+              IF K919 >= K912
+                LET K923 = 0
+              ENDIF
+            ENDIF
+            IF K923 = 1
+              LET K921 = 1000000
+            ENDIF
+          ENDIF
+          LET K995 = K921
+
+          # Strictly below C7 triggers cleaning; equality is left untouched.
+          IF K921 < K914
+            # Center first for numerical stability. PARS and DIFFERENCES then
+            # evaluate every low/high split for one removal total as a vector.
+            # The outer loop still advances 1,2,3,..., so the first success is
+            # the exact minimum removal count (the success predicate is not
+            # monotone and therefore must not be binary-searched).
+            LET C3998 = C3998-K919
+            LET C3999 = PARS(C3998)
+            LET C3996 = C3998**2
+            LET C4000 = PARS(C3996)
+            LET C3996 = ABS(C3998)
+            LET K964 = MAX(C3996)
+            ERASE C3996 C3997
+
+            LET K925 = 0
+            LET K926 = 0
+            LET K927 = 0
+            LET K996 = K921
+
+            # K928 is total removed; first successful value is the minimum.
+            DO K928 = 1:K905-2
+              LET K935 = K905-K928
+
+              # Candidate row i represents the retained sorted window ending
+              # at i. Its low-tail count is i-K935; high-tail count is the rest.
+              LET C3997 = DIFFERENCES(C3999,K935)
+              LET C3996 = DIFFERENCES(C4000,K935)
+              LET C3997(K935) = C3999(K935)
+              LET C3996(K935) = C4000(K935)
+
+              # C3996 becomes the sample standard deviation and C3997 the mean
+              # of every retained window. K965 is a scale-relative zero guard.
+              LET C3996 = C3996-(C3997**2)/K935
+              LET C3997 = K919+C3997/K935
+              LET K965 = (K964**2)*K935*0.000000000001+0.000000000000000000000001
+              LET C3996 = IF(C3996>K965,SQRT(C3996/(K935-1)),0)
+
+              IF K916 = 1
+                IF K917 = 1
+                  LET C3996 = IF(C3996>0,IF(C3997-K911<K912-C3997,(C3997-K911)/(3*C3996),(K912-C3997)/(3*C3996)),IF((C3997>K911) AND (C3997<K912),1000000,-1000000))
+                ELSE
+                  LET C3996 = IF(C3996>0,(C3997-K911)/(3*C3996),IF(C3997>K911,1000000,-1000000))
+                ENDIF
+              ELSE
+                LET C3996 = IF(C3996>0,(K912-C3997)/(3*C3996),IF(C3997<K912,1000000,-1000000))
+              ENDIF
+
+              # Keep only strict successes. MIN gives the result closest above
+              # C7; one short lookup loop converts its row to the tail counts.
+              LET C3996 = IF(C3996>K914,C3996,'*')
+              LET K929 = N(C3996)
+              IF K929 > 0
+                LET K930 = MIN(C3996)
+                DO K934 = K935:K905
+                  IF C3996(K934) = K930
+                    LET K925 = K934-K935
+                    LET K926 = K928-K925
+                    LET K927 = 1
+                    LET K996 = K930
+                    BREAK
+                  ENDIF
+                ENDDO
+                IF K927 = 1
+                  BREAK
+                ENDIF
+              ENDIF
+            ENDDO
+
+            # Restore the sorted scale before translating selected tail values
+            # back to missing positions in the source-order temporary copy.
+            LET C3998 = C3998+K919
+
+            # Apply exactly K925 low and K926 high removals in original order.
+            IF K927 = 1
+              LET K983 = 1
+              LET K944 = 0
+              LET K945 = 0
+
+              IF K925 > 0
+                LET K946 = C3998(K925)
+                DO K947 = 1:K925
+                  IF C3998(K947) < K946
+                    LET K944 = K944+1
+                  ENDIF
+                ENDDO
+                LET K944 = K925-K944
+              ENDIF
+
+              IF K926 > 0
+                LET K948 = K905-K926+1
+                LET K949 = C3998(K948)
+                DO K947 = K948:K905
+                  IF C3998(K947) > K949
+                    LET K945 = K945+1
+                  ENDIF
+                ENDDO
+                LET K945 = K926-K945
+              ENDIF
+
+              DO K947 = 1:K906
+                IF C3988(K947) <> '*'
+                  IF K925 > 0
+                    IF C3988(K947) < K946
+                      LET C3988(K947) = '*'
+                    ELSEIF C3988(K947) = K946
+                      IF K944 > 0
+                        LET C3988(K947) = '*'
+                        LET K944 = K944-1
+                      ENDIF
+                    ENDIF
+                  ENDIF
+                  IF C3988(K947) <> '*'
+                    IF K926 > 0
+                      IF C3988(K947) > K949
+                        LET C3988(K947) = '*'
+                      ELSEIF C3988(K947) = K949
+                        IF K945 > 0
+                          LET C3988(K947) = '*'
+                          LET K945 = K945-1
+                        ENDIF
+                      ENDIF
+                    ENDIF
+                  ENDIF
+                ENDIF
+              ENDDO
+            ENDIF
+          ENDIF
+
+          ERASE C3996 C3997 C3998 C3999 C4000
+        ENDIF
+
+        # Recount after optional cleaning. C5 controls the original/before
+        # report; C6 controls the cleaned report. A missing or invalid value
+        # defaults to the effective sample size of that data version.
+        LET K905 = N(C3988)
+        IF K913 = '*'
+          LET K913 = K984
+        ENDIF
+        IF K913 < 1
+          LET K913 = K984
+        ENDIF
+        LET K913 = ROUND(K913, 0)
+        IF K913 > K984
+          LET K913 = K984
+        ENDIF
+
+        IF K997 = '*'
+          LET K997 = K905
+        ENDIF
+        IF K997 < 1
+          LET K997 = K905
+        ENDIF
+        LET K997 = ROUND(K997, 0)
+        IF K997 > K905
+          LET K997 = K905
+        ENDIF
+
+        # Title source: 1=C1, 2=single-sheet fallback, 0=blank.
+        LET K950 = 0
+        IF K909 > 0
+          LET K950 = 1
+        ELSEIF K986 = 1
+          LET K950 = 2
+          DTYPE K970 K951
+          LET K952 = 0
+          IF K951 = 0
+            LET K952 = LEN(K970)
+          ENDIF
+          IF K952 > 0
+            LET K908 = K970
+          ELSE
+            KKSET K908 "工作表 1"
+          ENDIF
+        ENDIF
+
+        # The original/no-cleaning report always references the permanent
+        # source data column. This keeps Minitab's result bound to current data.
+        # At least one specification limit is required by CAPA.
+        IF K916 + K917 >= 1
+          LET K988 = K902
+          LET K989 = K913
+          LET K990 = K908
+          LET K993 = K950
+          IF K983 = 1
+            LET K990 = CONCATENATE(K908,"_before cleaning")
+            # With an originally blank multi-column title, show only the
+            # required suffix on the before-cleaning graph.
+            IF K993 = 0
+              LET K993 = 2
+            ENDIF
+          ENDIF
+
+            # Explicit C1 title controls both graph and output pane title.
+            IF K993 = 1
+              IF K915 = 1
+                IF K916 = 1
+                  IF K917 = 1
+                    CAPA CK988 K989;
+                      TARGET K910;
+                      LSPEC K911;
+                      USPEC K912;
+                      CSTAT;
+                      TITLE K990;
+                      WTITLE K990.
+                  ELSE
+                    CAPA CK988 K989;
+                      TARGET K910;
+                      LSPEC K911;
+                      CSTAT;
+                      TITLE K990;
+                      WTITLE K990.
+                  ENDIF
+                ELSE
+                  CAPA CK988 K989;
+                    TARGET K910;
+                    USPEC K912;
+                    CSTAT;
+                    TITLE K990;
+                    WTITLE K990.
+                ENDIF
+              ELSE
+                IF K916 = 1
+                  IF K917 = 1
+                    CAPA CK988 K989;
+                      LSPEC K911;
+                      USPEC K912;
+                      CSTAT;
+                      TITLE K990;
+                      WTITLE K990.
+                  ELSE
+                    CAPA CK988 K989;
+                      LSPEC K911;
+                      CSTAT;
+                      TITLE K990;
+                      WTITLE K990.
+                  ENDIF
+                ELSE
+                  CAPA CK988 K989;
+                    USPEC K912;
+                    CSTAT;
+                    TITLE K990;
+                    WTITLE K990.
+                ENDIF
+              ENDIF
+
+            # Worksheet fallback or before-cleaning suffix: graph title only.
+            ELSEIF K993 = 2
+              IF K915 = 1
+                IF K916 = 1
+                  IF K917 = 1
+                    CAPA CK988 K989;
+                      TARGET K910;
+                      LSPEC K911;
+                      USPEC K912;
+                      CSTAT;
+                      TITLE K990.
+                  ELSE
+                    CAPA CK988 K989;
+                      TARGET K910;
+                      LSPEC K911;
+                      CSTAT;
+                      TITLE K990.
+                  ENDIF
+                ELSE
+                  CAPA CK988 K989;
+                    TARGET K910;
+                    USPEC K912;
+                    CSTAT;
+                    TITLE K990.
+                ENDIF
+              ELSE
+                IF K916 = 1
+                  IF K917 = 1
+                    CAPA CK988 K989;
+                      LSPEC K911;
+                      USPEC K912;
+                      CSTAT;
+                      TITLE K990.
+                  ELSE
+                    CAPA CK988 K989;
+                      LSPEC K911;
+                      CSTAT;
+                      TITLE K990.
+                  ENDIF
+                ELSE
+                  CAPA CK988 K989;
+                    USPEC K912;
+                    CSTAT;
+                    TITLE K990.
+                ENDIF
+              ENDIF
+
+            # Blank C1 with multiple data columns: blank graph, default report.
+            ELSE
+              IF K915 = 1
+                IF K916 = 1
+                  IF K917 = 1
+                    CAPA CK988 K989;
+                      TARGET K910;
+                      LSPEC K911;
+                      USPEC K912;
+                      CSTAT;
+                      TITLE " ".
+                  ELSE
+                    CAPA CK988 K989;
+                      TARGET K910;
+                      LSPEC K911;
+                      CSTAT;
+                      TITLE " ".
+                  ENDIF
+                ELSE
+                  CAPA CK988 K989;
+                    TARGET K910;
+                    USPEC K912;
+                    CSTAT;
+                    TITLE " ".
+                ENDIF
+              ELSE
+                IF K916 = 1
+                  IF K917 = 1
+                    CAPA CK988 K989;
+                      LSPEC K911;
+                      USPEC K912;
+                      CSTAT;
+                      TITLE " ".
+                  ELSE
+                    CAPA CK988 K989;
+                      LSPEC K911;
+                      CSTAT;
+                      TITLE " ".
+                  ENDIF
+                ELSE
+                  CAPA CK988 K989;
+                    USPEC K912;
+                    CSTAT;
+                    TITLE " ".
+                ENDIF
+              ENDIF
+            ENDIF
+        ENDIF
+
+        # Build: source worksheet_Cnumber_optional source column header.
+        KKNAME K971 CK902
+        LET K972 = LEN(K971)
+        LET K978 = CONCATENATE("C",FIXED(K902,0,1))
+        IF K971 = K978
+          LET K972 = 0
+        ENDIF
+        LET K973 = CONCATENATE(K970,"_C",FIXED(K902,0,1))
+        IF K972 > 0
+          LET K973 = CONCATENATE(K973,"_",K971)
+        ENDIF
+
+        # Only an actual cleaning writes output. The cleaned numeric column is
+        # permanent and is also the data source for the cleaned CAPA result, so
+        # Minitab can update the result from current data. Two helper columns
+        # carry source-sheet parameters across the worksheet switch and are
+        # erased only after the cleaned report is created.
+        IF K983 = 1
+          ERASE C3996 C3997 C3998 C3999 C4000
+          LET C3997 = C3988
+          IF K906 < 8
+            LET C3997(8) = '*'
+          ENDIF
+
+          # A normal ASCII space is Minitab's text-missing value and therefore
+          # appears as italic "缺失" in the grid. Use an ideographic space: it
+          # is a real nonmissing text value but looks blank to the user.
+          LET C3996 = IF(C3997='*',"　","　")
+          LET C3998 = C3996
+          LET C3999 = IF(C3997='*','*','*')
+          LET C3996(1) = K973
+          LET C3996(2) = CONCATENATE("清洗前数据量：",FIXED(K984,0,1))
+          LET C3996(3) = CONCATENATE("清洗前Ppk：",FIXED(K995,2,1))
+          LET C3996(4) = CONCATENATE("清洗后数据量：",FIXED(K905,0,1))
+          LET C3996(5) = CONCATENATE("清洗后Ppk：",FIXED(K996,2,1))
+          LET C3998(1) = K970
+          LET C3998(2) = K908
+          LET C3999(1) = K910
+          LET C3999(2) = K911
+          LET C3999(3) = K912
+          LET C3999(4) = K997
+          LET C3999(5) = K915
+          LET C3999(6) = K916
+          LET C3999(7) = K917
+          LET C3999(8) = K950
+
+          # Equal-length columns avoid the old "column lengths differ" result.
+          # The first two copied columns remain; the last two are helpers.
+          BRIEF 0
+          COPY C3996 C3997 C3998 C3999;
+            AFTER "清洗后的数据".
+          LET K960 = 0
+          DO K961 = 1:4000
+            DTYPE CK961 K962
+            IF K962 = 10
+              BREAK
+            ENDIF
+            LET K960 = K961
+          ENDDO
+
+          # Last four appended columns are metadata, cleaned data, text helper,
+          # numeric helper. Rehydrate report parameters on the output worksheet.
+          LET K958 = K960-1
+          LET K988 = K960-2
+          LET K970 = CK958(1)
+          LET K908 = CK958(2)
+          LET K910 = CK960(1)
+          LET K911 = CK960(2)
+          LET K912 = CK960(3)
+          LET K997 = CK960(4)
+          LET K915 = CK960(5)
+          LET K916 = CK960(6)
+          LET K917 = CK960(7)
+          LET K950 = CK960(8)
+          LET K989 = K997
+          LET K990 = K908
+          LET K993 = K950
+          BRIEF 2
+
+          # The cleaned report references CK988, the permanent output numeric
+          # column. Explicit C1 titles control both graph and report titles.
+          IF K916 + K917 >= 1
+            IF K993 = 1
+              IF K915 = 1
+                IF K916 = 1
+                  IF K917 = 1
+                    CAPA CK988 K989;
+                      TARGET K910;
+                      LSPEC K911;
+                      USPEC K912;
+                      CSTAT;
+                      TITLE K990;
+                      WTITLE K990.
+                  ELSE
+                    CAPA CK988 K989;
+                      TARGET K910;
+                      LSPEC K911;
+                      CSTAT;
+                      TITLE K990;
+                      WTITLE K990.
+                  ENDIF
+                ELSE
+                  CAPA CK988 K989;
+                    TARGET K910;
+                    USPEC K912;
+                    CSTAT;
+                    TITLE K990;
+                    WTITLE K990.
+                ENDIF
+              ELSE
+                IF K916 = 1
+                  IF K917 = 1
+                    CAPA CK988 K989;
+                      LSPEC K911;
+                      USPEC K912;
+                      CSTAT;
+                      TITLE K990;
+                      WTITLE K990.
+                  ELSE
+                    CAPA CK988 K989;
+                      LSPEC K911;
+                      CSTAT;
+                      TITLE K990;
+                      WTITLE K990.
+                  ENDIF
+                ELSE
+                  CAPA CK988 K989;
+                    USPEC K912;
+                    CSTAT;
+                    TITLE K990;
+                    WTITLE K990.
+                ENDIF
+              ENDIF
+
+            # Worksheet fallback: graph title only.
+            ELSEIF K993 = 2
+              IF K915 = 1
+                IF K916 = 1
+                  IF K917 = 1
+                    CAPA CK988 K989;
+                      TARGET K910;
+                      LSPEC K911;
+                      USPEC K912;
+                      CSTAT;
+                      TITLE K990.
+                  ELSE
+                    CAPA CK988 K989;
+                      TARGET K910;
+                      LSPEC K911;
+                      CSTAT;
+                      TITLE K990.
+                  ENDIF
+                ELSE
+                  CAPA CK988 K989;
+                    TARGET K910;
+                    USPEC K912;
+                    CSTAT;
+                    TITLE K990.
+                ENDIF
+              ELSE
+                IF K916 = 1
+                  IF K917 = 1
+                    CAPA CK988 K989;
+                      LSPEC K911;
+                      USPEC K912;
+                      CSTAT;
+                      TITLE K990.
+                  ELSE
+                    CAPA CK988 K989;
+                      LSPEC K911;
+                      CSTAT;
+                      TITLE K990.
+                  ENDIF
+                ELSE
+                  CAPA CK988 K989;
+                    USPEC K912;
+                    CSTAT;
+                    TITLE K990.
+                ENDIF
+              ENDIF
+
+            # Blank C1 with multiple usable data columns: blank graph title and
+            # Minitab's default report title.
+            ELSE
+              IF K915 = 1
+                IF K916 = 1
+                  IF K917 = 1
+                    CAPA CK988 K989;
+                      TARGET K910;
+                      LSPEC K911;
+                      USPEC K912;
+                      CSTAT;
+                      TITLE " ".
+                  ELSE
+                    CAPA CK988 K989;
+                      TARGET K910;
+                      LSPEC K911;
+                      CSTAT;
+                      TITLE " ".
+                  ENDIF
+                ELSE
+                  CAPA CK988 K989;
+                    TARGET K910;
+                    USPEC K912;
+                    CSTAT;
+                    TITLE " ".
+                ENDIF
+              ELSE
+                IF K916 = 1
+                  IF K917 = 1
+                    CAPA CK988 K989;
+                      LSPEC K911;
+                      USPEC K912;
+                      CSTAT;
+                      TITLE " ".
+                  ELSE
+                    CAPA CK988 K989;
+                      LSPEC K911;
+                      CSTAT;
+                      TITLE " ".
+                  ENDIF
+                ELSE
+                  CAPA CK988 K989;
+                    USPEC K912;
+                    CSTAT;
+                    TITLE " ".
+                ENDIF
+              ENDIF
+            ENDIF
+          ENDIF
+
+          # Remove only the transfer helpers. Metadata and cleaned data remain,
+          # and the cleaned CAPA result stays bound to the surviving data column.
+          BRIEF 0
+          ERASE CK958 CK960
+          BRIEF 2
+          WORKSHEET K970;
+            CURRENT.
+        ENDIF
+
+        ERASE C3988 C3996 C3997 C3998 C3999 C4000
+      ENDIF
+    ENDIF
+  ENDDO
+  ERASE C3988-C3995
+ENDIF
+
+ERASE C3988 C3996 C3997 C3998 C3999 C4000
+ENDMACRO

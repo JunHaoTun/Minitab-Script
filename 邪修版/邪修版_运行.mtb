@@ -1,0 +1,7 @@
+# Minitab Exec entry point for the XCAP global macro.
+# In Minitab choose File > Run an Exec, or type the following in Command Line:
+# EXEC 'F:\Codex learning\minitab scrpit\邪修版\邪修版_运行.mtb' 1
+# This entry handles the current source worksheet. The project must already
+# contain the worksheet "清洗后的数据", and K970 must match the source tab name.
+
+%'F:\Codex learning\minitab scrpit\邪修版\XCAP'

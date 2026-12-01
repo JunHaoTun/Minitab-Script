@@ -1,0 +1,12 @@
+# Local agent instructions are not part of the published project.
+AGENTS.md
+
+# Minitab backup and lock files.
+*.bak
+~*.mpx
+
+# Local debug and temporary artifacts.
+*debug*
+*.tmp
+*.temp
+_debug_work/
